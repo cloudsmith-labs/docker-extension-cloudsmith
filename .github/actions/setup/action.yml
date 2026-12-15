@@ -58,3 +58,9 @@ runs:
           # Meta already enforces the cooldown and timestamps a cached package on arrival.
           echo "pnpm_config_minimum_release_age=0"
         } >> "$GITHUB_ENV"
+        # Check the registry response without printing URLs or authentication details.
+        for path in 'react' '@babel%2fruntime' '@babel/runtime/-/runtime-7.29.17.tgz'; do
+          printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl --config - --silent --show-error --output /dev/null --max-time 25 \
+              --write-out "$path HTTP %{http_code}\n" "https://$registry$path"
+        done
