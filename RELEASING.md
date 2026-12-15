@@ -1,6 +1,6 @@
 # Release the Docker Desktop extension
 
-## Set up GitHub after the transfer
+## Configure GitHub
 
 1. Keep `main` as the default branch. Enable **Allow squash merging** and
    **Allow auto-merge** in the repository settings. Use the pull request title
@@ -23,6 +23,9 @@
 5. Enable the dependency graph, Dependabot alerts, and Dependabot security
    updates. Keep the **auto-merge** job out of the required checks because
    it waits for them.
+6. Configure CodeQL for JavaScript/TypeScript and GitHub Actions. Keep the
+   language list aligned with the sources on `main`. Scans for removed
+   languages fail when CodeQL finds no source files.
 
 Without the bot token, release-please falls back to `GITHUB_TOKEN`. This
 requires **Allow GitHub Actions to create and approve pull requests** in
@@ -67,7 +70,7 @@ stays in the runner's temporary directory. Meta enforces the cooldown, so
 pnpm skips the local age check for packages that Meta just cached.
 The Docker build receives only the dashboard, extension metadata, and license.
 
-Forks, Dependabot pull requests, and builds before the transfer use public
+Forks, other repositories and Dependabot pull requests use public
 registries. Trusted Labs builds fail if the configuration is incomplete.
 
 ## Publish a release
@@ -86,7 +89,9 @@ last change before automated releases.
    version. A breaking change such as `feat!` increments the minor version
    before 1.0 and the major version afterward.
 3. Review `CHANGELOG.md`, `version.txt`, and `.release-please-manifest.json`.
-   Confirm the checks pass and merge the release pull request.
+   Verify that the signed commit has a parent on `main` and that the checks
+   pass. Keep the release pull request open for explicit maintainer approval.
+   Merging it triggers publication.
 4. Check the [GitHub release](https://github.com/cloudsmith-labs/docker-extension-cloudsmith/releases)
    and its `vX.Y.Z` tag. The workflow tests, audits, and builds that tag.
    When publishing is enabled, it pushes `X.Y.Z` to Docker Hub. Replace `X.Y.Z` with the release
