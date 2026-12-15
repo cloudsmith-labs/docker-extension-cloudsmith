@@ -195,7 +195,7 @@ export function Images({ images, path, group, digestOnly, cached, active }: Prop
               <TableCell sx={{ width: "24%" }}>Image</TableCell>
               <TableCell>Tags</TableCell>
               <TableCell sx={{ width: "18%" }}>Architecture / type</TableCell>
-              <TableCell sx={{ width: "12rem" }}>Pull reference</TableCell>
+              <TableCell sx={{ width: "13rem" }}>Pull reference</TableCell>
               <TableCell align="right" sx={{ width: "8rem" }}>
                 Actions
               </TableCell>
@@ -299,15 +299,17 @@ export function Images({ images, path, group, digestOnly, cached, active }: Prop
                         aria-label={`Copy ${reference}`}
                         title={`Copy ${reference}`}
                         onClick={() => copyToClipboard(reference)}
-                        startIcon={<ContentCopyOutlined />}
                         sx={{
                           textTransform: "none",
                           justifyContent: "flex-start",
-                          px: 0,
+                          gap: "8px",
+                          px: "10px",
+                          py: "6px",
                           minWidth: 0,
                           maxWidth: "100%",
                         }}
                       >
+                        <ContentCopyOutlined sx={{ fontSize: 16 }} />
                         <Box
                           component="code"
                           sx={{
