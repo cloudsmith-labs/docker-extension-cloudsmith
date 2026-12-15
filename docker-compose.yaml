@@ -1,3 +1,0 @@
-services:
-  cloudsmith:
-    image: ${DESKTOP_PLUGIN_IMAGE}

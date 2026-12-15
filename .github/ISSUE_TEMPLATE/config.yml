@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/cloudsmith-labs/docker-extension-cloudsmith/blob/main/SECURITY.md
+    about: Report vulnerabilities privately.
+  - name: Docker registry documentation
+    url: https://docs.cloudsmith.com/formats/docker-registry
+    about: Find instructions for Docker authentication and image pulls.

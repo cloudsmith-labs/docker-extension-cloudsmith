@@ -1,0 +1,5 @@
+# actionlint 1.7.12 still parses GitHub's $/ self-repository reference as a remote action.
+paths:
+  .github/workflows/{ci,release}.yml:
+    ignore:
+      - 'specifying action "\$/\.github/actions/setup" in invalid format because ref is missing'
