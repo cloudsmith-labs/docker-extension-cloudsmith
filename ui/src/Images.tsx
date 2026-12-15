@@ -196,9 +196,7 @@ export function Images({ images, path, group, digestOnly, cached, active }: Prop
               <TableCell>Tags</TableCell>
               <TableCell sx={{ width: "18%" }}>Architecture / type</TableCell>
               <TableCell sx={{ width: "13rem" }}>Pull reference</TableCell>
-              <TableCell align="right" sx={{ width: "8rem" }}>
-                Actions
-              </TableCell>
+              <TableCell sx={{ width: 128 }}>Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -326,42 +324,60 @@ export function Images({ images, path, group, digestOnly, cached, active }: Prop
                       "Sync for digest"
                     )}
                   </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                    {percent !== undefined ? (
-                      <Stack direction="row" alignItems="center" justifyContent="end" gap={1}>
-                        <CircularProgress
-                          size={18}
-                          aria-label={`Working on ${reference}`}
-                          variant={percent ? "determinate" : "indeterminate"}
-                          value={percent}
-                        />
-                        {percent > 0 && <span>{percent}%</span>}
-                      </Stack>
-                    ) : (
-                      ref && (
+                  <TableCell>
+                    <Stack direction="row" alignItems="center" sx={{ width: 104, gap: "8px" }}>
+                      {percent !== undefined ? (
                         <>
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            disabled={!client}
-                            onClick={() => changeImage(reference, "pull")}
-                          >
-                            Pull
-                          </Button>
-                          {isLocal && (
-                            <IconButton
-                              size="small"
-                              color="error"
-                              aria-label="Remove"
-                              title={`Remove ${reference} locally`}
-                              onClick={() => changeImage(reference, "rmi")}
-                            >
-                              <DeleteOutline fontSize="small" />
-                            </IconButton>
-                          )}
+                          <CircularProgress
+                            size={18}
+                            aria-label={`Working on ${reference}`}
+                            variant={percent ? "determinate" : "indeterminate"}
+                            value={percent}
+                          />
+                          {percent > 0 && <span>{percent}%</span>}
                         </>
-                      )
-                    )}
+                      ) : (
+                        ref && (
+                          <>
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              sx={{ width: 64, height: 32 }}
+                              disabled={!client}
+                              onClick={() => changeImage(reference, "pull")}
+                            >
+                              Pull
+                            </Button>
+                            {isLocal && (
+                              <Tooltip
+                                title={`Remove ${reference} from local Docker`}
+                                describeChild
+                              >
+                                <IconButton
+                                  aria-label="Remove"
+                                  size="small"
+                                  onClick={() => changeImage(reference, "rmi")}
+                                  sx={{
+                                    width: 32,
+                                    height: 32,
+                                    border: 1,
+                                    borderRadius: 1,
+                                    borderColor: "divider",
+                                    color: "text.secondary",
+                                    "&:hover, &.Mui-focusVisible": {
+                                      color: "error.main",
+                                      borderColor: "error.main",
+                                    },
+                                  }}
+                                >
+                                  <DeleteOutline fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            )}
+                          </>
+                        )
+                      )}
+                    </Stack>
                   </TableCell>
                 </TableRow>
               );
