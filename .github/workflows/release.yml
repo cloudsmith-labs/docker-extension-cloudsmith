@@ -1,0 +1,97 @@
+name: Release
+
+# release-please keeps a release PR open with the next version and changelog. Merging that PR
+# creates the tag and the GitHub release. See RELEASING.md.
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Update the release PR, or create the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    env:
+      SIGN_RELEASE: ${{ secrets.CLOUDSMITH_BOT_SSH_KEY != '' && secrets.CLOUDSMITH_BOT_PR_TOKEN != '' }}
+    permissions:
+      contents: write # create the tag and the release
+      pull-requests: write # open and update the release PR
+
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          # CI does not run on a PR that the default token opens. The Cloudsmith Bot token fixes that.
+          token: ${{ secrets.CLOUDSMITH_BOT_PR_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # Some Labs repositories require signed commits on main.
+      - name: Check out the release PR
+        if: steps.release.outputs.pr != '' && env.SIGN_RELEASE == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: release-please--branches--main
+          token: ${{ secrets.CLOUDSMITH_BOT_PR_TOKEN }}
+          persist-credentials: true # the next step pushes the signed commit
+
+      - name: Sign the release commit as Cloudsmith Bot
+        if: steps.release.outputs.pr != '' && env.SIGN_RELEASE == 'true'
+        env:
+          SSH_SIGNING_KEY: ${{ secrets.CLOUDSMITH_BOT_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          key_file="$(mktemp)"
+          trap 'rm -f "${key_file}"' EXIT
+          printf '%s\n' "${SSH_SIGNING_KEY}" > "${key_file}"
+          git config user.name "Cloudsmith Bot"
+          git config user.email "10886281+cloudsmith-bot@users.noreply.github.com"
+          git config gpg.format ssh
+          git config user.signingkey "${key_file}"
+          git commit --amend --no-edit --gpg-sign
+          git push --force-with-lease origin HEAD:release-please--branches--main
+
+  build-release:
+    name: Build and verify the release
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # Exchange for read-only access to the dependency repository.
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+        with:
+          api-host: ${{ secrets.CLOUDSMITH_DEPS_API_HOST }}
+          workspace: ${{ secrets.CLOUDSMITH_DEPS_ORG }}
+          repository: ${{ secrets.CLOUDSMITH_DEPS_REPO }}
+          service-slug: ${{ secrets.CLOUDSMITH_DEPS_SERVICE_SLUG }}
+          npm-domain: ${{ secrets.CLOUDSMITH_DEPS_NPM_DOMAIN }}
+      - run: mise run ci
+      - name: Sign in to Docker Hub
+        if: vars.PUBLISH_TO_DOCKER_HUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the verified image to Docker Hub
+        if: vars.PUBLISH_TO_DOCKER_HUB == 'true'
+        run: mise run --skip-deps publish

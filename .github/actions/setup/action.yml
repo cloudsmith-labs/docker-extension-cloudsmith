@@ -1,0 +1,61 @@
+name: Set up the extension build
+description: Install the pinned tools and configure dependency resolution for trusted builds.
+inputs:
+  api-host:
+    description: Cloudsmith API host
+    required: false
+  workspace:
+    description: Dependency workspace
+    required: false
+  repository:
+    description: Dependency repository
+    required: false
+  service-slug:
+    description: Read-only OIDC service account
+    required: false
+  npm-domain:
+    description: Cloudsmith npm registry host
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      with:
+        cache: false
+    # Forks and Dependabot don't receive Actions secrets. The OIDC provider
+    # trusts only the Labs repository, so the pre-transfer checkout is public-only.
+    - name: Resolve pnpm packages through Cloudsmith
+      if: >-
+        github.repository == 'cloudsmith-labs/docker-extension-cloudsmith' &&
+        (github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.user.login != 'dependabot[bot]'))
+      shell: bash
+      env:
+        CLOUDSMITH_API_HOST: https://${{ inputs.api-host }}
+        CLOUDSMITH_WORKSPACE: ${{ inputs.workspace }}
+        CLOUDSMITH_SERVICE_SLUG: ${{ inputs.service-slug }}
+        CLOUDSMITH_OIDC_AUDIENCE: https://github.com/${{ github.repository_owner }}
+        REPOSITORY: ${{ inputs.repository }}
+        NPM_DOMAIN: ${{ inputs.npm-domain }}
+      run: |
+        set -euo pipefail
+        if [[ "$CLOUDSMITH_API_HOST" == https:// || -z "$CLOUDSMITH_WORKSPACE" ||
+              -z "$CLOUDSMITH_SERVICE_SLUG" || -z "$REPOSITORY" ||
+              -z "$NPM_DOMAIN" ]]; then
+          echo "::error::Configure the CLOUDSMITH_DEPS_* secrets described in RELEASING.md."
+          exit 1
+        fi
+        token=$(mise exec -- cloudsmith credential-helper generic | jq -er '.password | select(length > 0)')
+        echo "::add-mask::$token"
+        umask 077
+        # The custom npm domain already identifies the workspace.
+        registry="$NPM_DOMAIN/$REPOSITORY/"
+        printf 'registry=https://%s\n//%s:_authToken=%s\n' "$registry" "$registry" "$token" > "$RUNNER_TEMP/npmrc"
+        {
+          echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/npmrc"
+          echo "PNPM_CONFIG_USERCONFIG=$RUNNER_TEMP/npmrc"
+          # Meta already enforces the cooldown and timestamps a cached package on arrival.
+          echo "pnpm_config_minimum_release_age=0"
+        } >> "$GITHUB_ENV"

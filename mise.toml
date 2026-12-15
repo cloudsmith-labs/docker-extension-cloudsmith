@@ -1,0 +1,97 @@
+[tools]
+node = "26.15.0"
+pnpm = "12.29.0"
+actionlint = "1.7.12"
+biome = "2.6.11"
+gitleaks = "8.30.1"
+prek = "0.6.1"
+zizmor = "1.33.1"
+"aqua:cloudsmith-io/cloudsmith-cli" = "1.32.3"
+
+[env]
+EXTENSION_IMAGE = "{{ get_env(name='EXTENSION_IMAGE', default='cloudsmith/docker-desktop-extension') }}"
+
+[tasks.deps]
+run = "pnpm --dir ui install --frozen-lockfile --ignore-scripts"
+
+[tasks.test]
+depends = ["deps"]
+run = "pnpm --dir ui test"
+
+[tasks.lint]
+depends = ["deps"]
+run = "prek run --all-files"
+
+[tasks.hooks]
+description = "Install the local pre-commit hook"
+depends = ["deps"]
+run = "prek install"
+
+[tasks.secrets]
+run = ["gitleaks dir --redact .", "gitleaks git --redact ."]
+
+[tasks.audit]
+depends = ["deps"]
+run = "NPM_CONFIG_USERCONFIG=/dev/null PNPM_CONFIG_USERCONFIG=/dev/null pnpm --dir ui audit"
+
+[tasks.build]
+depends = ["deps"]
+run = "pnpm --dir ui run build"
+
+[tasks.image]
+description = "Verify both extension images contain the same dashboard"
+depends = ["build"]
+run = '''
+set -eu
+version=$(cat version.txt)
+test "$version" = "$(node -p 'require("./.release-please-manifest.json")["."]')"
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+for arch in amd64 arm64; do
+  dir="$root/$arch"
+  docker buildx build --platform "linux/$arch" --build-arg VERSION="$version" --output "type=local,dest=$dir" .
+  cmp metadata.json "$dir/metadata.json"
+  cmp ui/build/cloudsmith.svg "$dir/cloudsmith.svg"
+  diff -r ui/build "$dir/ui"
+done
+'''
+
+[tasks.ci]
+depends = ["lint", "test", "audit", "image"]
+
+[tasks.local]
+description = "Load a development build into the local Docker engine"
+depends = ["build"]
+run = 'docker build --tag "$EXTENSION_IMAGE:dev" .'
+
+[tasks.install]
+depends = ["local"]
+run = 'docker extension install "$EXTENSION_IMAGE:dev"'
+
+[tasks.update]
+depends = ["local"]
+run = 'docker extension update "$EXTENSION_IMAGE:dev"'
+
+[tasks.debug]
+depends = ["update"]
+run = 'docker extension dev debug "$EXTENSION_IMAGE"'
+
+[tasks.publish]
+description = "Publish a verified release tag to Docker Hub"
+depends = ["ci"]
+run = '''
+set -eu
+version=$(cat version.txt)
+test "${TAG:?Set TAG to the release tag}" = "v$version"
+image="$EXTENSION_IMAGE:$version"
+if result=$(docker buildx imagetools inspect "$image" 2>&1); then
+  echo "The image $image already exists." >&2
+  exit 1
+else
+  case "$result" in *": not found") ;; *) echo "$result" >&2; exit 1 ;; esac
+fi
+builder=$(docker buildx create --driver docker-container)
+trap 'docker buildx rm "$builder"' EXIT
+docker buildx build --builder "$builder" --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" --tag "$image" --push .
+docker buildx imagetools inspect "$image"
+'''

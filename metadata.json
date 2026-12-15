@@ -1,0 +1,10 @@
+{
+  "icon": "cloudsmith.svg",
+  "ui": {
+    "dashboard-tab": {
+      "title": "Cloudsmith",
+      "src": "index.html",
+      "root": "ui"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "files": { "includes": ["ui/src/**", "ui/test/**", "ui/vite.config.ts"] },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "linter": { "rules": { "preset": "recommended" } }
+}
