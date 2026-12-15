@@ -50,7 +50,8 @@ runs:
         token=$(mise exec -- cloudsmith credential-helper generic | jq -er '.password | select(length > 0)')
         echo "::add-mask::$token"
         umask 077
-        registry="$NPM_DOMAIN/$CLOUDSMITH_WORKSPACE/$REPOSITORY/"
+        # The custom npm domain already identifies the workspace.
+        registry="$NPM_DOMAIN/$REPOSITORY/"
         printf 'registry=https://%s\n//%s:_authToken=%s\n' "$registry" "$registry" "$token" > "$RUNNER_TEMP/npmrc"
         {
           echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/npmrc"
@@ -58,9 +59,3 @@ runs:
           # Meta already enforces the cooldown and timestamps a cached package on arrival.
           echo "pnpm_config_minimum_release_age=0"
         } >> "$GITHUB_ENV"
-        # Check the registry response without printing URLs or authentication details.
-        for path in 'react' '@babel%2fruntime' '@babel/runtime/-/runtime-7.29.17.tgz'; do
-          printf 'header = "Authorization: Bearer %s"\n' "$token" |
-            curl --config - --silent --show-error --output /dev/null --max-time 25 \
-              --write-out "$path HTTP %{http_code}\n" "https://$registry$path"
-        done

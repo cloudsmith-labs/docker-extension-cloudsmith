@@ -58,7 +58,7 @@ Add these Actions secrets before running CI in Cloudsmith Labs.
 | `CLOUDSMITH_DEPS_ORG` | Workspace slug |
 | `CLOUDSMITH_DEPS_REPO` | Repository slug |
 | `CLOUDSMITH_DEPS_SERVICE_SLUG` | Service account slug |
-| `CLOUDSMITH_DEPS_NPM_DOMAIN` | npm registry host without a scheme |
+| `CLOUDSMITH_DEPS_NPM_DOMAIN` | Workspace-specific npm host without a scheme or repository path |
 | `CLOUDSMITH_DEPS_API_HOST` | Cloudsmith API host without a scheme |
 
 The setup action uses the Cloudsmith CLI from mise to exchange the GitHub
