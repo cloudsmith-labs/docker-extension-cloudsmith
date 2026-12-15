@@ -1,6 +1,6 @@
-bin
-.vscode
+.vscode/
 .DS_Store
-node_modules
-ui/node_modules
-ui/build
+node_modules/
+ui/build/
+.npmrc
+.env

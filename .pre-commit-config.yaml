@@ -1,0 +1,42 @@
+repos:
+  - repo: builtin
+    hooks:
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-symlinks
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: biome
+        name: Format and lint the dashboard
+        language: system
+        entry: mise exec -- biome check --error-on-warnings
+        files: ^ui/.*\.(ts|tsx|mjs|css)$
+      - id: typecheck
+        name: Check TypeScript
+        language: system
+        entry: mise exec -- pnpm --dir ui run typecheck
+        files: ^ui/
+        pass_filenames: false
+      - id: actionlint
+        name: Check GitHub Actions
+        language: system
+        entry: mise exec -- actionlint
+        files: ^\.github/workflows/.*\.ya?ml$
+      - id: zizmor
+        name: Audit GitHub Actions
+        language: system
+        entry: mise exec -- zizmor --offline .github
+        pass_filenames: false
+        files: ^\.github/
+      - id: gitleaks
+        name: Scan staged changes for secrets
+        language: system
+        entry: mise exec -- gitleaks git --pre-commit --staged --redact
+        pass_filenames: false

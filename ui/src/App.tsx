@@ -1,420 +1,381 @@
-import React from 'react';
-import Box from '@mui/material/Box';
-import Tabs from '@mui/material/Tabs';
-import Tab from '@mui/material/Tab';
-import TabPanel from './components/TabPanel';
-import { createDockerDesktopClient } from '@docker/extension-api-client';
-import { Typography, AppBar, IconButton, Toolbar, Tooltip } from '@mui/material';
-import { QuestionMark } from '@mui/icons-material';
-import SyncIcon from '@mui/icons-material/Sync';
-import { Images, Image, ImageState } from './Images';
-import { Info } from './Info';
-import Switch from '@mui/material/Switch';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import Input from '@mui/material/Input';
-import InputLabel from '@mui/material/InputLabel';
+import HelpOutline from "@mui/icons-material/HelpOutline";
+import Sync from "@mui/icons-material/Sync";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  LinearProgress,
+  Stack,
+  Switch,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { client, copyToClipboard, openExternal } from "./desktop";
+import { Images } from "./Images";
+import { Logo } from "./Logo";
+import { type Image, listImages, type Repository, registry, SyncError } from "./packages";
+import { nextSettings, parseSettings, type Settings, savedKeyFor } from "./settings";
 
-// Note: This line relies on Docker Desktop's presence as a host application.
-// If you're running this React app in a browser, it won't work properly.
-const client = createDockerDesktopClient();
-const REGISTRY = 'docker.cloudsmith.io';
+const demo = import.meta.env.DEV && !client && location.search === "?demo";
 
-function useDockerDesktopClient() {
-  return client;
-}
-
-export const copyToClipboard = (value: string, showValue = true) => {
-  navigator.clipboard.writeText(value);
-  useDockerDesktopClient()?.desktopUI?.toast?.success(showValue ? `${value} copied to clipboard` : "Copied to clipboard");
-};
-export const openExternal = (value: string) => {
-  useDockerDesktopClient()?.host?.openExternal(value);
-};
-
-let allImages: Image[] = [];
-
-interface DockerImage {
-  RepoTags: string[];
-}
-
-interface localStorageData {
-  images: Image[];
-  groupImages: boolean;
-  pullByVersion: boolean;
-  creds: {
-    api_key: string;
-    organization: string;
-    repo: string;
+function loadSettings(): Settings {
+  if (demo) return { ...parseSettings(null), workspace: "isc", repository: "docker" };
+  try {
+    return parseSettings(localStorage.getItem(registry));
+  } catch {
+    return parseSettings(null);
   }
 }
 
-const importData = async (): Promise<localStorageData> => {
-  if (localStorage.hasOwnProperty(REGISTRY)) {
-    return Promise.resolve(
-      JSON.parse(localStorage.getItem(REGISTRY) || ''),
-    ).then((data) => data);
-  }
-  return {images: [], creds: {api_key: '', organization: '', repo: ''}, groupImages: false, pullByVersion: false};
-};
-
-const loadDockerImages = () => {
-  if (client?.docker?.listImages) {
-    return client.docker.listImages().then((list) => {
-      return (list as DockerImage[])
-        .filter((el) => el.RepoTags)
-        .flatMap((el) => el.RepoTags)
-        .filter((el) => el.startsWith(REGISTRY));
-    });
-  }
-  return Promise.resolve([]);
-};
+function Help({ onClose }: { onClose: () => void }) {
+  const login = `docker login ${registry}`;
+  const pull = `docker pull ${registry}/organization/repository/image:latest`;
+  return (
+    <Dialog open onClose={onClose} aria-labelledby="help-title" fullWidth>
+      <DialogTitle id="help-title">Cloudsmith for Docker Desktop</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.5} sx={{ overflowWrap: "anywhere" }}>
+          <Typography variant="subtitle1">Set up a repository</Typography>
+          <Typography variant="body2">
+            In Config, enter your organization (workspace) and repository slugs, then select Sync
+            images. Private repositories need an API key with read access. Docker Desktop can
+            remember one key in the extension’s local storage.
+          </Typography>
+          <Typography variant="subtitle1">Sign in for private pulls</Typography>
+          <Typography variant="body2">
+            Docker uses a separate registry login. Run this command in a terminal. For an
+            entitlement token, enter <code>ORGANIZATION/REPOSITORY</code> as the username and the
+            token as the password. See Set Me Up in your Cloudsmith repository for other sign-in
+            options.
+          </Typography>
+          <Box component="code">{login}</Box>
+          <Button size="small" sx={{ alignSelf: "start" }} onClick={() => copyToClipboard(login)}>
+            Copy login command
+          </Button>
+          <Typography variant="subtitle1">Pull an image</Typography>
+          <Typography variant="body2">
+            Select Pull in Images, or click a pull reference to copy it for the Docker CLI. Replace
+            the example reference below with the one you copied.
+          </Typography>
+          <Box component="code">{pull}</Box>
+          <Button size="small" sx={{ alignSelf: "start" }} onClick={() => copyToClipboard(pull)}>
+            Copy example
+          </Button>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => openExternal("https://docs.cloudsmith.com/formats/docker-registry")}>
+          Registry guide ↗
+        </Button>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 export function App() {
-  const [imported, setImported] = React.useState(false);
-  const [value, setValue] = React.useState(0);
-  const [images, setImages] = React.useState<Image[]>(allImages);
-  const [imagesState, setImagesState] = React.useState<ImageState>({});
-  const [groupImages, setGroupImages] = React.useState(false);
-  const [showInfo, setShowInfo] = React.useState(false);
-  const [apiKey, setAPIKey] = React.useState('');
-  const [organization, setOrg] = React.useState('');
-  const [repository, setRepo] = React.useState('');
-  const ddClient = useDockerDesktopClient();
-  var [pullByVersion, setPullByVersion] = React.useState(false);
-  
-  const setImageState = (fullName: string, state: string) => {
-      setImagesState((prevState: ImageState) => ({
-        ...prevState,
-        [fullName]: state,
-      }));
-  };
+  const [saved, setSaved] = useState(loadSettings);
+  const startup = useRef<Settings | undefined>(saved);
+  const [repo, setRepo] = useState<Repository>({
+    workspace: saved.workspace,
+    repository: saved.repository,
+  });
+  const [apiKey, setApiKey] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [images, setImages] = useState<Image[] | undefined>(saved.cache);
+  const [cached, setCached] = useState(!!saved.cache);
+  const [request, setRequest] = useState<AbortController>();
+  const [page, setPage] = useState(0);
+  const [error, setError] = useState("");
+  const [warning, setWarning] = useState("");
+  const [help, setHelp] = useState(false);
+  const [tab, setTab] = useState(saved.workspace && saved.repository ? "images" : "config");
+  const savedKey = savedKeyFor(repo, saved.creds);
 
-  const updateLocalStorage = (images?: Image[], toGroup?: boolean, toPullByVersion?: boolean, api_key?: string, organization?: string, repo?: string) => {
-    var d;
-    if (localStorage.hasOwnProperty(REGISTRY)) {
-      d = JSON.parse(localStorage.getItem(REGISTRY) || '{}');
-    } else {
-      d = {
-        'images': [], 'creds': {}, 'groupImages': false, 'pullByVersion': false
-      };
-    }
-    if (images !== undefined) {
-      d['images'] = images;
-      setImages(d['images']);
-    }
-    if (toGroup !== undefined) {
-      d['groupImages'] = toGroup;
-      setGroupImages(d['groupImages']);
-    }
-    if (toPullByVersion !== undefined) {
-      d['pullByVersion'] = toPullByVersion;
-      setPullByVersion(d['pullByVersion']);
-      pullByVersion = toPullByVersion;
-    }
-    if (api_key !== undefined) {
-      d['creds']['api_key'] = api_key;
-      setAPIKey(api_key);
-    }
-    if (organization !== undefined) {
-      d['creds']['organization'] = organization;
-      setOrg(organization);
-    }
-    if (repo !== undefined) {
-      d['creds']['repo'] = repo;
-      setRepo(repo);
-    }
-    localStorage.setItem(REGISTRY, JSON.stringify(d));
-  }
-
-  const updateLocalStorageAndImages = (images?: Image[], toGroup?: boolean, toPullByVersion?: boolean) => {
-    updateLocalStorage(images, toGroup, toPullByVersion);
-    updateImages();
-  }
-
-  const setCreds = (api_key: string, organization?: string, repo?: string) => {
-    updateLocalStorage(undefined, undefined, undefined, api_key, organization, repo)
-  }
-
-  React.useEffect(() => {
-    loadDockerImages().then((list) => {
-      list.forEach((el) => {
-        setImageState(el.replace("@", ":"), 'pulled');
-      });
-    });
-  }, [images, value]);
-
-  if (!imported) {
-    setImported(true);
-    if (!allImages.length) {
-      importData().then((data) => {
-        allImages = data.images;
-        setImages(data.images);
-        setGroupImages(data.groupImages);
-        setPullByVersion(data.pullByVersion);
-        setCreds(data.creds.api_key, data.creds.organization, data.creds.repo);
-      });
-    }
-  }
-  
-  const handleChange = (event: React.SyntheticEvent, newValue: number) => {
-  	setValue(newValue);
-  };
-  
-  const updateImages = async () => {
-    setImages([]);
+  const save = useCallback((settings: Settings) => {
+    setSaved(settings);
+    if (demo) return;
     try {
-      var ld = JSON.parse(localStorage.getItem(REGISTRY) || '');
-      var d = ld.creds;
-      d['group'] = ld.groupImages;
-    } catch(_e) {
-      d = {'api_key': '', 'organization': '', 'repo': '', "group": groupImages}
+      setWarning("");
+      try {
+        localStorage.setItem(registry, JSON.stringify(settings));
+      } catch {
+        // A large repository must never prevent saving settings or forgetting a key.
+        localStorage.setItem(registry, JSON.stringify({ ...settings, cache: undefined }));
+        setWarning("Couldn’t save this image list for offline use. Your settings are saved.");
+      }
+    } catch {
+      setWarning("Couldn’t update local storage. Previous settings may return on reload.");
     }
-    const result = await ddClient.extension.vm?.service?.get('/packages?creds=' + JSON.stringify(d))
-    .then((data: any) => {
-        var newImages = new Array();
-        var uniqueImageTags = new Array();
-        for (var img of data) {
-          img.root = 'cloudsmith';
-          img.architectures = img.architectures.map((item: {name: string}) => item.name);
-          img.fullName = img.namespace + " / " + img.repository + " / " + img.display_name;
-          img.publicAccess = false;
-          img.pullName = 'docker.cloudsmith.io/' + img.namespace + "/" + img.repository + "/" + img.name;
-          if (img.hasOwnProperty('pullTags')) {
-            img.pullTags = img["pullTags"];
-            var unqVersions: string[] = []
-            for (var pt of img.pullTags) {
-              pt.architectures = pt.architectures.map((item: {name: string}) => item.name);
-              if (pt.tags.hasOwnProperty("version") && pt.tags.version.length > 0){
-                if (!pullByVersion && !unqVersions.includes(pt.tags.version[0])) {
-                  unqVersions.push(pt.tags.version[0]);
-                  pt.tag = pt.tags.version[0];
-                }
-              }
-              
-            }
-          } else {
-            var ptag = {
-              tag: "",
-              architectures: img.architectures, 
-              tags: img.tags, 
-              type: img.type_display
-            }
-            if (!pullByVersion && img.tags.hasOwnProperty("version") && !uniqueImageTags.includes(img.name + ":" + img.tags['version'])) {
-              uniqueImageTags.push(img.name + ":" + img.tags["version"]);
-              ptag["tag"] = img.tags['version'][0];
-            } else {
-              ptag['tag'] = 'sha256:' + img.version;
-            }
-            img.pullTags = [ptag];
-          }
+  }, []);
 
-          newImages.push(img);
+  const sync = useCallback(
+    async (source: Settings, key: string, manual: boolean) => {
+      const controller = new AbortController();
+      setRequest(controller);
+      setError("");
+      try {
+        const result = await listImages(source, key, controller.signal, setPage);
+        controller.signal.throwIfAborted();
+        const reusable = key === savedKeyFor(source, source.creds);
+        save({ ...source, cache: client && reusable ? result : undefined });
+        if (reusable) {
+          setApiKey("");
+          setRemember(false);
         }
-        setImages(newImages);
-        updateLocalStorage(newImages);
-    });
-  };
-  
-  const pullImage = (image: string, tag: string) => {
-    var fullName = `${image}:${tag}`;
-    var pullName = fullName;
-    if (tag.toString().startsWith('sha256')) {
-      pullName = `${image}@${tag}`;
-    }
-    setImageState(fullName, 'pull');
+        setCached(false);
+        setImages(result);
+        if (manual) setTab("images");
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setError(
+            error instanceof SyncError
+              ? error.message
+              : "Couldn't reach Cloudsmith. Check your connection and try again.",
+          );
+        }
+      } finally {
+        setRequest(undefined);
+      }
+    },
+    [save],
+  );
 
-    const progress: { [key: string]: string } = {};
-    const statusCost: { [key: string]: number } = {
-      'Pulling fs layer': 1,
-      'Waiting': 2,
-      'Verifying Checksum': 3,
-      'Download complete': 4,
-      'Already exists': 5,
-      'Pull complete': 5,
-    };
-    const countProgress = () => {
-      const all = Object.entries(progress).length * 5;
-      const curr = Object.values(progress)
-        .map((status) => statusCost[status] || 0)
-        .reduce((a, b) => a + b, 0);
-      return Math.ceil((curr / all) * 100);
-    };
-
-    ddClient?.docker.cli.exec('pull', [pullName], {
-      stream: {
-        onOutput(data) {
-          const line = data.stdout || '';
-          if (data.stderr) {
-            ddClient.desktopUI.toast.error((`Error pulling docker image ${pullName}: ${data.stderr}`));
-          }
-          if (data.stdout && data.stdout.indexOf("Status:") !== -1) {
-            ddClient.desktopUI.toast.success((`${data.stdout}`));
-          }
-          if (line.indexOf(':') === 12) {
-            const [hash, status] = line.split(': ');
-            progress[hash] = status;
-            setImageState(fullName, 'pull:' + countProgress());
-          }
-        },
-        onError(error) {
-          console.error(error);
-        },
-        onClose(exitCode) {
-          ddClient.desktopUI.toast.success(`Finished pulling image ${fullName}`);
-          setImageState(fullName, 'pulled');
-        },
-        splitOutputLines: true,
-      },
-    });
-  };
-  
-  const rmImage = (image: string, tag: string) => {
-    const fullName = `${image}:${tag}`;
-    setImageState(fullName, 'rm');
-    var pullName = fullName;
-    if (tag.toString().startsWith('sha256')) {
-      pullName = `${image}@${tag}`;
+  useEffect(() => {
+    const initial = startup.current;
+    startup.current = undefined;
+    if (initial?.workspace && initial.repository && (!initial.cache || navigator.onLine)) {
+      void sync(initial, savedKeyFor(initial, initial.creds), false);
     }
-    ddClient?.docker.cli.exec('rmi', [pullName], {
-      stream: {
-        onOutput(data) { },
-        onError(error) {
-          console.error(error);
-        },
-        onClose(exitCode) {
-          ddClient.desktopUI.toast.success(`Docker image ${fullName} deleted`);
-          setImageState(fullName, 'notPulled');
-        },
-        splitOutputLines: true,
-      },
-    });
-  };
+  }, [sync]);
+
+  function editRepository(next: Repository) {
+    if (images) {
+      setApiKey("");
+      setRemember(false);
+    }
+    setRepo(next);
+    setImages(undefined);
+    setError("");
+  }
 
   return (
-    <>
-		<AppBar position="fixed" color="transparent">
-			<Toolbar>
-        <Typography variant="h6" component="div" sx={{ flexGrow: 1, display: 'flex', alignItems: 'center' }}>
-          <img
-            alt="Cloudsmith"
-            src="cloudsmith-symbol.svg"
-            height={'38px'}
-          /> Cloudsmith
-        </Typography>
-        <Tooltip title="Sync with repository">
-          <IconButton
-            size="large"
-            aria-label="sync"
-            color="inherit"
-            onClick={() => updateImages()}
-          >
-            <SyncIcon />
-          </IconButton>
-        </Tooltip>
-        <Tooltip title="Show help">
-          <IconButton
-            size="large"
-            aria-label="help"
-            color="inherit"
-            onClick={() => setShowInfo(true)}
-          >
-            <QuestionMark />
-          </IconButton>
-        </Tooltip>
-      </Toolbar>
-		</AppBar>
-    
-    <br /><br /><br />
-
-	  <Box>
-      <Tabs value={value} onChange={handleChange}>
-        <Tab label="Images" value={0} />
-        <Tab label="Config" value={1} />
-      </Tabs>
-      <TabPanel value={value} index={0}>
-        {!repository && images.length == 0 ? (
-          <h2>
-            Configure your API key, organization and repository in the Config tab and 
-            then click the Synchronization button on the top right to get started.
-          </h2>
+    <Stack
+      component="main"
+      spacing={2}
+      sx={{ p: { xs: 2, sm: 3 }, maxWidth: 1440, mx: "auto", "--toolbar-height": "56px" }}
+    >
+      <Stack
+        component="header"
+        direction="row"
+        alignItems="center"
+        gap={1}
+        flexWrap="wrap"
+        sx={{
+          position: "sticky",
+          top: 0,
+          zIndex: 3,
+          bgcolor: "background.default",
+          height: "var(--toolbar-height)",
+          mt: -1,
+        }}
+      >
+        <Box
+          component="h1"
+          sx={{
+            display: "flex",
+            m: 0,
+            mr: "auto",
+            "& svg": { width: { xs: "min(34vw, 164px)", sm: 164 } },
+          }}
+        >
+          <Logo />
+        </Box>
+        {request ? (
+          <Button key="cancel" variant="outlined" onClick={() => request.abort()}>
+            Cancel · Page {page}
+          </Button>
         ) : (
+          <Button
+            type="submit"
+            form="config"
+            variant="contained"
+            disableElevation
+            startIcon={<Sync />}
+            sx={{
+              "@media (max-width: 425px)": { px: 1, "& .MuiButton-startIcon": { display: "none" } },
+            }}
+            disabled={!repo.workspace || !repo.repository}
+          >
+            Sync images
+          </Button>
+        )}
+        <Button
+          size="small"
+          startIcon={<HelpOutline />}
+          aria-label="Help"
+          sx={{
+            "@media (max-width: 480px)": {
+              minWidth: 32,
+              "& .MuiButton-startIcon": { m: 0 },
+              "& .MuiButton-startIcon svg": { fontSize: 20 },
+            },
+          }}
+          aria-expanded={help}
+          aria-haspopup="dialog"
+          onClick={() => setHelp(true)}
+        >
+          <Box component="span" sx={{ "@media (max-width: 480px)": { display: "none" } }}>
+            Help
+          </Box>
+        </Button>
+      </Stack>
+      {help && <Help onClose={() => setHelp(false)} />}
+      {!client && (
+        <Typography variant="body2" color="text.secondary">
+          Browser preview · Open in Docker Desktop to pull or remove images.
+        </Typography>
+      )}
+      <Tabs
+        value={tab}
+        onChange={(_, value) => setTab(value)}
+        aria-label="Cloudsmith"
+        sx={{ borderBottom: 1, borderColor: "divider" }}
+      >
+        <Tab value="images" label="Images" id="images-tab" aria-controls="images-panel" />
+        <Tab value="config" label="Config" id="config-tab" aria-controls="config-panel" />
+      </Tabs>
+      {request && <LinearProgress />}
+      {warning && <Alert severity="warning">{warning}</Alert>}
+      {error && (
+        <Alert severity="error">
+          {error} {images && "Showing the previous sync."}
+        </Alert>
+      )}
+      <div role="tabpanel" id="config-panel" aria-labelledby="config-tab" hidden={tab !== "config"}>
+        <Stack
+          component="form"
+          id="config"
+          spacing={2}
+          sx={{ maxWidth: 580, pt: 1 }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (request) return;
+            const source = nextSettings(saved, repo, remember ? apiKey : "");
+            void sync(source, apiKey || savedKey, true);
+          }}
+        >
+          <TextField
+            size="small"
+            label={savedKey && !apiKey ? "API key (saved)" : "API key (private only)"}
+            type="password"
+            autoComplete="off"
+            disabled={!!request}
+            placeholder={savedKey ? "Leave blank to use saved key" : "Enter API key"}
+            value={apiKey}
+            onChange={(e) => {
+              setApiKey(e.target.value.trim());
+              if (!e.target.value.trim()) setRemember(false);
+              setImages(undefined);
+              setError("");
+            }}
+          />
+          {client && apiKey && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  disabled={!!request}
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                />
+              }
+              label={
+                saved.creds ? "Replace saved API key after sync" : "Remember API key on this device"
+              }
+            />
+          )}
+          {saved.creds && (
+            <Button
+              size="small"
+              sx={{ alignSelf: "start" }}
+              disabled={!!request}
+              onClick={() => {
+                setApiKey("");
+                setRemember(false);
+                setImages(undefined);
+                setError("");
+                save({ ...saved, creds: undefined, cache: undefined });
+              }}
+            >
+              Forget key for {saved.creds.organization}/{saved.creds.repo}
+            </Button>
+          )}
+          <TextField
+            required
+            size="small"
+            label="Organization (workspace)"
+            disabled={!!request}
+            placeholder="acme"
+            value={repo.workspace}
+            onChange={(e) => editRepository({ ...repo, workspace: e.target.value.trim() })}
+          />
+          <TextField
+            required
+            size="small"
+            label="Repository"
+            disabled={!!request}
+            placeholder="containers"
+            value={repo.repository}
+            onChange={(e) => editRepository({ ...repo, repository: e.target.value.trim() })}
+          />
+          <FormControlLabel
+            control={
+              <Switch
+                disabled={!!request}
+                checked={saved.groupImages}
+                onChange={(_, groupImages) => save({ ...saved, groupImages })}
+              />
+            }
+            label="Group images by name"
+          />
+          <FormControlLabel
+            control={
+              <Switch
+                disabled={!!request}
+                checked={saved.pullByVersion}
+                onChange={(_, pullByVersion) => save({ ...saved, pullByVersion })}
+              />
+            }
+            label="Only pull by digest"
+          />
+        </Stack>
+      </div>
+      <div role="tabpanel" id="images-panel" aria-labelledby="images-tab" hidden={tab !== "images"}>
+        {images ? (
           <Images
             images={images}
-            imagesState={imagesState}
-            root="cloudsmith"
-            onPull={pullImage}
-            onDelete={rmImage}
-            onCopy={copyToClipboard}
+            active={tab === "images"}
+            cached={cached}
+            path={`${registry}/${repo.workspace}/${repo.repository}`}
+            group={saved.groupImages}
+            digestOnly={saved.pullByVersion}
           />
+        ) : (
+          !request && (
+            <Typography>Enter your repository in Config, then select Sync images.</Typography>
+          )
         )}
-      </TabPanel>
-      <TabPanel value={value} index={1}>
-          <InputLabel htmlFor="standard-adornment-password">
-              API Key
-          </InputLabel>
-          <br />
-          <Input
-            fullWidth
-            margin="dense"
-            id="api_key"
-            type="text"
-            value={apiKey}
-            onChange={(e) => setCreds(e.target.value)}
-          />
-
-          <InputLabel htmlFor="standard-adornment-password">
-              Organization / Repository
-          </InputLabel>
-          <br />
-          <Input
-            margin="dense"
-            id="organization"
-            type="text"
-            value={organization}
-            onChange={(e) => setCreds(apiKey, e.target.value)}
-          />
-          &nbsp; / &nbsp;
-          <Input
-            margin="dense"
-            id="repository"
-            type="text"
-            value={repository}
-            onChange={(e) => setCreds(apiKey, organization, e.target.value)}
-          />
-          <div style={{marginTop: "2em"}}>
-            <Tooltip title="Group images by name">
-              <FormControlLabel
-                sx={{ alignSelf: 'flex-end' }}
-                control={
-                  <Switch
-                    disabled={images.length > 0 ? false : true}
-                    checked={groupImages}
-                    onChange={(e) => updateLocalStorageAndImages(undefined, e.target.checked)}
-                  />
-                }
-                label="Group images by name"
-                labelPlacement="start"
-              />
-            </Tooltip>
-
-            <Tooltip title="Pull by version always">
-              <FormControlLabel
-                sx={{ alignSelf: 'flex-end', marginLeft: "1em" }}
-                control={
-                  <Switch
-                    disabled={images.length > 0 ? false : true}
-                    checked={pullByVersion}
-                    onChange={(e) => updateLocalStorageAndImages(undefined, undefined, e.target.checked)}
-                  />
-                }
-                label="Only pull by digest"
-                labelPlacement="start"
-              />
-            </Tooltip>
-          </div>
-      </TabPanel>
-	  </Box>
-    <Info open={showInfo} onClose={() => setShowInfo(false)} />
-    </>
+      </div>
+    </Stack>
   );
 }

@@ -1,0 +1,73 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.sender.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # Major updates need a review from a person.
+      - id: checks
+        name: Wait for the required checks
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The required checks start with this workflow. Give them time to
+          # register, because gh pr checks fails when it finds no checks.
+          sleep 60
+          gh pr checks "${PR_URL}" --required --watch --fail-fast
+          # The watch does not fail on a cancelled check.
+          ALL_PASSED="$(gh pr checks "${PR_URL}" --required --json bucket --jq 'length > 0 and all(.[]; .bucket == "pass")')"
+          test "${ALL_PASSED}" = "true"
+          test "$(gh pr view "${PR_URL}" --json headRefOid --jq .headRefOid)" = "${HEAD_SHA}"
+          BEHIND_BY="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}" --jq .behind_by)"
+          echo "behind-by=${BEHIND_BY}" >> "${GITHUB_OUTPUT}"
+
+      # The ruleset of main does not let auto-merge merge a branch that is
+      # behind main. A rebase runs the checks against the latest main.
+      - name: Ask Dependabot to rebase
+        if: steps.checks.outcome == 'success' && steps.checks.outputs.behind-by != '0'
+        env:
+          GH_TOKEN: ${{ secrets.CLOUDSMITH_BOT_PR_TOKEN }}
+        run: gh pr comment "${PR_URL}" --body "@dependabot rebase"
+
+      # GitHub merges only when the ruleset of main is satisfied.
+      - name: Approve and enable auto-merge
+        if: steps.checks.outcome == 'success' && steps.checks.outputs.behind-by == '0'
+        env:
+          GH_TOKEN: ${{ secrets.CLOUDSMITH_BOT_PR_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_URL##*/}/reviews" -f event=APPROVE -f commit_id="${HEAD_SHA}" --silent
+          gh pr merge --auto --squash --match-head-commit "${HEAD_SHA}" "${PR_URL}"
